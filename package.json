@@ -1,5 +1,5 @@
 {
-  "name": "pinpoint",
+  "name": "Anchor",
   "private": true,
   "workspaces": [
     "packages/*",

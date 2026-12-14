@@ -1,265 +1,193 @@
-# PinPoint
+<div align="center">
 
-**On-device GPS integrity monitoring for Android.** PinPoint continuously cross-examines raw GNSS measurements against the phone's own physics — inertial sensors, barometer, magnetometer, and the sun itself — through six independent consistency checks, then feeds them into a deterministic RAIM/FDE-derived state machine that classifies every fix as **TRUSTED**, **DEGRADED**, **DENIED**, or **RECOVERING**. A fully offline AI stack — an on-device LLM, speech recognizer, and embedder running via ExecuTorch — explains every verdict, takes voice commands, and powers semantic search over the flight-recorder log, without ever sending a byte to the cloud.
+# Anchor
 
-The repo is an npm-workspaces monorepo:
+**On-device GPS integrity monitoring & spoofing detection for Android.**
 
-- [`packages/pinpoint-sdk`](packages/pinpoint-sdk) — the engine: Expo native module (Android) exposing raw satellite measurements, sensor streams, six physics checks, the RAIM/FDE state machine, and the on-device AI layer.
-- [`apps/pinpoint-demo`](apps/pinpoint-demo) — the cockpit: an Expo SDK 57 demo app with an avionics glass-cockpit UI that exercises every SDK capability.
+[![Platform](https://img.shields.io/badge/Android-API%2024%E2%80%9335-3DDC84?style=flat-square&logo=android&logoColor=white)](#device--android-15-compatibility)
+[![Expo](https://img.shields.io/badge/Expo-SDK%2057-000020?style=flat-square&logo=expo&logoColor=white)](#getting-started)
+[![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?style=flat-square&logo=typescript&logoColor=white)](#anchorsdk-interface)
+[![Kotlin](https://img.shields.io/badge/Kotlin-Native%20GNSS%20%2B%20Net-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](#architecture)
+[![On-Device AI](https://img.shields.io/badge/ExecuTorch-Qwen3%20%7C%20Whisper%20%7C%20MPNet-FF6F00?style=flat-square)](#on-device-ai-stack)
+[![Tests](https://img.shields.io/badge/Tests-75%20SDK%20%2B%2021%20Demo-00D9A3?style=flat-square)](#test-and-typecheck)
 
-## Table of contents
+*Seven deterministic physics & network checks · RAIM/FDE safety state machine · 100% offline ExecuTorch AI · Avionics glass-cockpit UI*
 
-- [Background](#background)
-- [Architecture](#architecture)
-- [Features](#features)
-  - [The six physics consistency checks](#the-six-physics-consistency-checks)
-    - [1. Kinematic consistency](#1-kinematic-consistency)
-    - [2. Heading consistency](#2-heading-consistency)
-    - [3. Temporal consistency](#3-temporal-consistency)
-    - [4. Altitude consistency](#4-altitude-consistency)
-    - [5. Environmental plausibility](#5-environmental-plausibility)
-    - [6. C/N0 temporal correlation](#6-cn0-temporal-correlation)
-  - [Solar compass](#solar-compass)
-  - [Integrity state machine](#integrity-state-machine)
-  - [On-device AI stack](#on-device-ai-stack)
-  - [Voice commands](#voice-commands)
-  - [Semantic event-log search](#semantic-event-log-search)
-  - [Demo app UI](#demo-app-ui)
-  - [Permissions and graceful degradation](#permissions-and-graceful-degradation)
-- [Design system](#design-system)
-- [Getting started](#getting-started)
-- [Project structure](#project-structure)
-- [PinPointSDK interface](#PinPointSDK-interface)
-- [Roadmap](#roadmap)
-- [License](#license)
+[Architecture](#architecture) · [7 Consistency Checks](#the-seven-consistency-checks) · [State Machine](#integrity-state-machine) · [On-Device AI](#on-device-ai-stack) · [Cockpit UI](#demo-app-ui--avionics-glass-cockpit) · [Getting Started](#getting-started)
 
-## Background
+</div>
 
-### The threat: GPS spoofing
+---
 
-Civilian GNSS signals (GPS L1 C/A and friends) carry no cryptographic authentication. A receiver simply locks onto whatever signal is strongest and most self-consistent — so an attacker with a software-defined radio can broadcast a counterfeit constellation and walk the receiver to any position, velocity, and time of their choosing. Cheap hardware has moved this from a nation-state capability to a laptop demo. The victims are everything that trusts a phone's GPS: navigation, geofenced audit trails, delivery proofs, asset trackers, location-based authentication.
+## Why Anchor?
 
-### RAIM/FDE heritage
+Civilian GNSS signals (GPS L1 C/A and friends) carry **no cryptographic authentication**. Any receiver locks onto whichever signal is strongest and most self-consistent — meaning a laptop and a \$200 SDR can broadcast a counterfeit constellation and walk a phone to any position, velocity, or time.
 
-Aviation solved this problem decades ago with **RAIM** (Receiver Autonomous Integrity Monitoring): the receiver cross-checks its redundant ranging measurements against each other and raises an integrity flag when they disagree.
+Aviation solved this decades ago with **RAIM/FDE** (*Receiver Autonomous Integrity Monitoring / Fault Detection and Exclusion*). **Anchor** re-derives that philosophy for smartphones:
 
-- With **5 satellites** visible, a single faulty measurement is *detectable*.
-- With **6**, it can be *excluded* and the fix recalculated — **FDE** (Fault Detection and Exclusion).
-- Pseudorange residuals form a test statistic, compared against a threshold derived from a permitted **false-alarm probability**.
-- The outcome is a **protection level** (HPL) compared against an **alert limit** (HAL): either the fix is provably good enough, or it is not.
+- **Zero cloud, zero mocks:** Everything runs on-device. Safety classification is a pure, synchronous, deterministic function (`SensorWindow → Verdict`).
+- **Physical redundancy:** Instead of pseudorange residuals alone, Anchor cross-checks GNSS against the **IMU, barometer, magnetometer, solar position, RF C/N0 correlation, and OS network/VPN state**.
+- **AI advises, physics decides:** Type-level enforcement (`explain(verdict: Verdict): Promise<string>`) guarantees the on-device LLM can *describe* a verdict in plain English, never mutate safety state.
 
-PinPoint re-derives that philosophy for a phone. Instead of pseudorange residuals, the redundancy comes from physically independent sensors (IMU, barometer, magnetometer, the sun); instead of one test statistic, six pure consistency checks with deterministic thresholds; instead of HPL vs HAL, a weighted verdict with explicit debouncing before trust is granted or restored.
-
-### Why on-device AI
-
-The AI in PinPoint is advisory: it explains verdicts in plain language, transcribes voice commands, and embeds text for search. Running it on-device (ExecuTorch on XNNPACK CPU) keeps the safety path pure and the advisory path private, offline, and latency-predictable. The separation is enforced at the type level: `explain(verdict)` receives an immutable `Verdict` and returns a `Promise<string>` — the AI can *describe* the safety state but can never *change* it.
-
-### Why no cloud
-
-An integrity monitor that phones home fails in exactly the scenarios it exists for: jamming routinely accompanies spoofing, and a disconnected or adversarial network is precisely when you need trustworthy positioning. Keeping everything on the device also means location history never leaves the phone, and the safety classification remains a pure, deterministic function — same window in, same verdict out.
+---
 
 ## Architecture
 
-Every position fix flows through seven stages. Stages 1–3 acquire and condition sensor data, 4–5 run the physics and anomaly analysis, 6 makes the trust decision, 7 delivers it to the app.
-
-```text
-┌──────────────────────────────────────────────────────────────────────┐
-│ 1 · SENSORS                                                          │
-│ GNSS measurements (Kotlin PinPointGnss, API 24+) · location @ 1 Hz     │
-│ magnetometer + gyroscope (complementary heading) · barometer         │
-└───────────────────────────────────┬──────────────────────────────────┘
-                                   ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│ 2 · SENSOR VALIDATION                                                │
-│ raw-stream plausibility, dropout and rate handling                   │
-└───────────────────────────────────┬──────────────────────────────────┘
-                                   ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│ 3 · FUSION ESTIMATOR                                                 │
-│ complementary-filter heading · per-epoch SensorWindow assembly       │
-└───────────────────────────────────┬──────────────────────────────────┘
-                                   ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│ 4 · INTEGRITY EVALUATION                                             │
-│ six physics consistency checks — pure, independently weighted        │
-│ kinematic · heading · temporal · altitude · environmental · cn0      │
-└───────────────────────────────────┬──────────────────────────────────┘
-                                   ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│ 5 · SPOOF/ANOMALY ENGINE                                             │
-│ correlated-failure reasoning · synthetic-signal detection            │
-└───────────────────────────────────┬──────────────────────────────────┘
-                                   ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│ 6 · SAFETY STATE MACHINE (deterministic RAIM/FDE)                    │
-│ TRUSTED · DEGRADED · DENIED · RECOVERING — weights, critical         │
-│ pairs (kinematic+cn0, kinematic+heading), 5-eval recovery debounce   │
-└───────────────────────────────────┬──────────────────────────────────┘
-                                   ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│ 7 · CONSUMER                                                         │
-│ PinPointProvider → Verdict { state, checks[], reason }                 │
-│ StatusStrip · TapeGauges ×6 · EventLog · AI explain (all offline)    │
-└──────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    S["1 · SENSORS\nKotlin AnchorGnss (API 24+ C/N0) · Kotlin AnchorNet (VPN)\nLocation @ 1 Hz · Magnetometer + Gyro · Barometer"] --> V["2 · SENSOR VALIDATION\nRaw-stream plausibility · Dropout & rate handling"]
+    V --> F["3 · FUSION ESTIMATOR\nComplementary-filter heading · Per-epoch SensorWindow"]
+    F --> C["4 · SEVEN CONSISTENCY CHECKS (Pure & Weighted)\nkinematic · cn0 · network · heading · temporal · altitude · environmental"]
+    C --> M["5 · RAIM / FDE STATE MACHINE\nTRUSTED · DEGRADED · DENIED · RECOVERING\nCritical pairs + 3-eval recovery debounce"]
+    M --> UI["6 · GLASS COCKPIT & ON-DEVICE AI\nStatusStrip · TapeGauges · EventLog · Qwen3-0.6B · Whisper · MPNet"]
 ```
 
-### Monorepo layout
+### Monorepo Layout
 
-| Path | Role |
-| --- | --- |
-| `packages/pinpoint-sdk` | Expo native module (standalone, **Android-only**): Kotlin GNSS bridge, sensor hooks, six checks, state machine, AI loaders. Pure logic is platform-agnostic TypeScript. |
-| `apps/pinpoint-demo` | Expo SDK 57 app (expo-router) with the avionics UI, voice control, semantic search, and debug controls. Consumes the SDK via the workspace. |
+| Workspace | Role | Key Stack |
+| --- | --- | --- |
+| [`packages/anchor-sdk`](packages/anchor-sdk) | **The Engine** — Expo native module (**Android-only**) | Kotlin (`AnchorGnss`, `AnchorNet`), pure TypeScript physics checks, RAIM/FDE state machine, ExecuTorch AI wrappers |
+| [`apps/anchor-demo`](apps/anchor-demo) | **The Cockpit** — Expo SDK 57 demo app (`expo-router`) | Avionics UI, PFD tape gauges, real model download progress, voice commands, semantic flight-log search |
 
-Root `package.json` wires both with npm workspaces; `npm install` at the root links `pinpoint-sdk` into the demo app.
+> The SDK is a **no-build TypeScript package** (`main: src/index.ts`) — Metro consumes `src/` directly, so edits are live with zero compile lag.
 
-### Data flow: sensors to UI
+---
 
-1. Sensor hooks (`useGnssMeasurements`, `useLocationStream`, `useImuStream`, `useBarometerStream`) stream into a ring buffer / window builder; each epoch assembles a `SensorWindow`.
-2. `evaluate(window, prevState)` runs the six checks and the state machine — a **pure, synchronous** function. No I/O, no randomness.
-3. The resulting `Verdict` (state, per-check results, human-readable reason) is published through `PinPointProvider`.
-4. The UI reacts: the StatusStrip crossfades and fires a haptic on transition, the six TapeGauges ease to their new residuals, and the EventLog appends a timestamped row.
-5. On demand, the AI layer explains the latest verdict, transcribes a voice command, or embeds a search query — all lazily loaded on first use.
+## The Seven Consistency Checks
 
-## Features
+Each check is a **pure, deterministic function** over `SensorWindow` — if required sensors are missing, the check **abstains** rather than guessing.
 
-### The six physics consistency checks
-
-Each check is a **pure function** over the sensor window: deterministic, independently weighted, and unit-tested against recorded fixtures (`clean-drive.json`, `spoofed-jump.json`). A check fails when the reported GNSS solution disagrees with what the phone's other physics say must be true.
-
-#### 1. Kinematic consistency
-
-**What it detects:** motion that is physically impossible. The check compares the speed *implied* by consecutive fixes (displacement / Δt) against the *reported* speed from the location provider, and flags teleports — displacements no vehicle could cover in one epoch.
-
-**Why a spoofer trips it:** the cheapest spoof rips the receiver to a new location. The GNSS-reported position jumps, but the phone did not accelerate: implied and reported speed diverge, or the fix teleports outright.
-
-#### 2. Heading consistency
-
-**What it detects:** disagreement between three independent heading references — GPS course-over-ground, the fused magnetic heading (magnetometer + gyroscope complementary filter), and the solar compass (see [Solar compass](#solar-compass)).
-
-**Why a spoofer trips it:** a spoofed fix moves your reported position and bearing, but it cannot move the Earth's magnetic field or the sun. When the counterfeit track turns you, the magnetometer and solar references stay honest — the three-way disagreement exposes the fraud.
-
-#### 3. Temporal consistency
-
-**What it detects:** timestamp pathology: non-monotonic epochs, jitter outside physical bounds, and replayed or duplicated samples.
-
-**Why a spoofer trips it:** synthetic signal generators routinely replay recorded measurements or emit epochs at irregular cadence. Real hardware produces a monotonic, tightly-clocked stream; counterfeits rarely do.
-
-#### 4. Altitude consistency
-
-**What it detects:** divergence between GNSS altitude and the barometric estimate. The barometer integrates real ambient pressure and drifts smoothly; GNSS altitude should track it within physical bounds.
-
-**Why a spoofer trips it:** counterfeit signals impose an attacker-chosen altitude. Barometric drift is gradual and physical; a GPS altitude that suddenly disagrees with the smoothed barometric trend is a strong counterfeit signature.
-
-#### 5. Environmental plausibility
-
-**What it detects:** fixes that violate sanity bounds — speed above any physical vehicle, altitude outside the plausible envelope, parameter combinations that cannot coexist (e.g. stationary fix with supersonic implied velocity).
-
-**Why a spoofer trips it:** spoofing tools focus on producing *convincing* trajectories, and plausibility is exactly where their shortcuts show. A hard bounds check is cheap and catches the sloppiest counterfeits before the expensive checks bother.
-
-#### 6. C/N0 temporal correlation
-
-**What it detects:** synthetic signal injection in the RF domain itself. The check tracks each satellite's carrier-to-noise-density (C/N0) residual over time and tests whether per-satellite residuals move **in lockstep**.
-
-**Why a spoofer trips it:** authentic satellites fade independently — multipath, foliage, and body shadowing hit each vehicle differently. A single counterfeit signal generator drives every tracked satellite from one source, so their C/N0 residuals correlate; lockstep movement is the synthetic-signal flag.
-
-### Solar compass
-
-`solarCompassHeading(time, latitude, longitude)` implements **NOAA solar position**: from the current time and location it computes the sun's azimuth and elevation. The sun is a celestial reference no radio attacker can counterfeit, so the derived heading gives the [heading check](#2-heading-consistency) a third, physically unspoofable vote — wherever GPS course and magnetometer agree with each other but not with the sky, something is lying.
-
-### Integrity state machine
-
-`evaluateIntegrity` is a **deterministic, weighted RAIM/FDE state machine** — same inputs, same verdict, every time. Checks carry weights; a single non-critical failure degrades trust, compound or critical-pair failure denies it, and recovery is deliberately slower than failure.
-
-| State | Meaning | Color | Enters when | Leaves when |
+| # | Check | Weight | What It Detects | Why a Spoofer Trips It |
 | --- | --- | --- | --- | --- |
-| `TRUSTED` | All checks pass; fix is trustworthy | `trusted` | initial state; failing check recovers | any check fails |
-| `DEGRADED` | Exactly **1 non-critical** check failing | `caution` | one non-critical failure | failure clears → `TRUSTED`; a second failure or critical pair → `DENIED` |
-| `DENIED` | Fix is not trustworthy | `denied` | **≥ 2** checks failing, or a **critical pair** (`kinematic`+`cn0`, `kinematic`+`heading`) | **5 consecutive clean evaluations** → `RECOVERING` |
-| `RECOVERING` | Provisional trust, under observation | `caution` | recovery debounce elapsed after `DENIED` | clean evaluations hold → `TRUSTED`; any failure → back to `DENIED` |
+| 1 | **Kinematic** | `0.22` | Impossible motion & teleports (implied vs. reported speed) | Position jumps without physical acceleration |
+| 2 | **C/N0 Correlation** | `0.22` | Per-satellite C/N0 residuals moving in lockstep | Real satellites fade independently; one SDR drives all in sync |
+| 3 | **Network / VPN** | `0.16` | Active VPN tunnel (`tun`/`tap` or `TRANSPORT_VPN`) | Re-terminates network path; instrument never holds `TRUSTED` on VPN |
+| 4 | **Heading** | `0.13` | 3-way disagreement: GPS course vs. fused IMU vs. **Solar Compass** | Spoofer moves GPS bearing, cannot move Earth's magnetic field or the Sun |
+| 5 | **Temporal** | `0.09` | Non-monotonic timestamps, jitter, replayed/duplicated epochs | Synthetic generators replay frames or emit irregular cadence |
+| 6 | **Altitude** | `0.09` | GNSS altitude divergence from barometric pressure trend | Counterfeit signal imposes arbitrary altitude; barometer tracks real air |
+| 7 | **Environmental** | `0.09` | Hard physical sanity bounds (supersonic speed, impossible alt/acc) | Sloppy spoofers violate physical envelopes |
 
-The 5-evaluation debounce is the FDE flavor of the design: trust is *excluded* on strong evidence and only *re-admitted* after a sustained clean streak, so a flapping spoofer cannot toggle the state machine.
+<details>
+<summary><strong>Deep-Dive: Solar Compass, NOAA Verification &amp; Check Internals</strong></summary>
 
-### On-device AI stack
+- **Solar Compass (`solarCompassHeading`):** Implements **NOAA solar position equations** to compute the sun's azimuth and elevation from UTC time and coordinates. Verified to `0.00000°` across 12 reference test cases (both hemispheres, midnight wrap, near-pole). The sun provides a celestial third vote that no radio attacker can spoof.
+- **AnchorNet VPN Probe (`AnchorNetModule.kt`):** Inspects active network interfaces matching `^tun[0-9]+$` / `^tap[0-9]+$` (excluding kernel interfaces like `tunl0`) and `NetworkCapabilities.TRANSPORT_VPN` across **all** networks (split-tunnel safe).
+- **AnchorGnss Raw Measurements (`AnchorGnssModule.kt`):** Registers `GnssMeasurementsCallback` (Android API 24+, with API 31+ executor support) to stream per-satellite `svid`, `constellation`, and `cn0DbHz`.
+- **Nullability Rules:** Null GPS altitude maps to `NaN` (altitude check abstains cleanly); null accuracy maps to `+Infinity` (fails closed).
 
-All models run via **react-native-executorch** on **XNNPACK CPU** (prebuilt AAR — no native toolchain needed), loaded from Software Mansion's Hugging Face-hosted `.pte` binaries, and **lazy-loaded on first call** so app start pays nothing for AI.
+</details>
 
-| Capability | Model | Input → output |
-| --- | --- | --- |
-| `explain` | Qwen3-1.7B (8da4w-quantized) | `Verdict` → 1–2 plain-English sentences |
-| `transcribe` | whisper-base.en | `Float32Array` (16 kHz mono PCM) → transcript |
-| `embed` | all-mpnet-base-v2 | text → 768-d embedding vector |
+---
 
-The type-level contract matters: `explain(verdict)` takes a `Verdict` and returns a `Promise<string>`. It structurally *cannot* mutate sensor state or flip the safety machine — AI advises, physics decides.
+## Integrity State Machine
 
-### Voice commands
+`stepIntegrity(window, machine)` is a deterministic, weighted **RAIM/FDE state machine**. Trust is lost quickly on compound or critical-pair failures and restored only after a sustained clean streak (`RECOVERY_DEBOUNCE = 3` in demo tuning; `10` for production).
 
-The mic button streams to the on-device ASR (`transcribe`); the transcript is matched against a **fixed command set**:
+```mermaid
+stateDiagram-v2
+    [*] --> TRUSTED
+    TRUSTED --> DEGRADED: 1 non-critical check fails
+    TRUSTED --> DENIED: ≥2 checks fail OR critical pair (kinematic+cn0 / kinematic+heading)
+    DEGRADED --> TRUSTED: failure clears
+    DEGRADED --> DENIED: ≥2 checks fail OR critical pair
+    DENIED --> RECOVERING: 3 consecutive clean evaluations
+    RECOVERING --> TRUSTED: next clean evaluation
+    RECOVERING --> DENIED: any check fails
+```
 
-| Utterance | Action |
+| State | Color | Meaning | Entry Condition |
+| --- | --- | --- | --- |
+| `TRUSTED` | `#00D9A3` | All checks pass; fix is trustworthy | Initial state or recovery streak complete |
+| `DEGRADED` | `#FFB300` | Single non-critical check failing (e.g., VPN active) | Exactly 1 non-critical failure |
+| `DENIED` | `#FF3B30` | Fix rejected as unreliable / spoofed | ≥ 2 failures **or** critical pair (`kinematic+cn0`, `kinematic+heading`) |
+| `RECOVERING` | `#FFB300` | Provisional trust under observation | `RECOVERY_DEBOUNCE` consecutive clean epochs after `DENIED` |
+
+> **No direct `DENIED → TRUSTED` shortcut:** A flapping spoofer cannot toggle the instrument back to green without riding out the full recovery debounce on fresh sensor epochs.
+
+---
+
+## On-Device AI Stack
+
+All three models run locally via **`react-native-executorch`** on **XNNPACK CPU** (prebuilt AAR — no NDK required) and **lazy-load on first call** with real download progress surfaced in `ModelStatus`.
+
+| Method | Model | Input → Output | Notes |
+| --- | --- | --- | --- |
+| `explain(verdict)` | **Qwen3-0.6B** (8da4w-quantized) | `Verdict` → 1–2 plain-English sentences | Enforces `ADVISORY_LATENCY_BUDGET_MS = 280 ms` watchdog + `/no_think` |
+| `transcribe(audio)` | **whisper-base.en** | `Float32Array` (16 kHz mono PCM) → text | Powers fixed offline voice command set |
+| `embed(text)` | **all-mpnet-base-v2** | Text → 768-d vector | Cosine-similarity search over the Flight Log |
+
+<details>
+<summary><strong>Interactive Voice Commands &amp; Armed Demo Controls</strong></summary>
+
+### Fixed Offline Voice Commands
+| Spoken Command | Action |
 | --- | --- |
-| `"simulate spoof"` | injects a synthetic spoofed fix into the pipeline |
-| `"reset"` | clears the simulator and returns to live sensors |
-| `"show reason"` | surfaces the current verdict's plain-language reason |
+| `"simulate spoof"` | Arms demo harness and injects a compound spoof attack |
+| `"reset"` | Purges staged frames and resets the state machine |
+| `"show reason"` | Surfaces the current verdict's plain-language explanation |
 
-A fixed set keeps false accepts low, avoids any cloud NLU, and matches the aviation habit of pushing discrete buttons instead of chatting with the autopilot.
+### Double-Gated Demo Controls (`demoArmed`)
+Live sensors are **never** faked. To demonstrate attacks that require an SDR in hardware, the **DEMO CONTROLS** section (disarmed by default) can stage synthetic attack frames from the latest live fix into the exact same `sdk.evaluate()` pipeline:
+- **Scenarios:** `teleport` · `cno` · `altitude` · `heading` · `temporal` · `environmental` · `compound`
+- Disarming immediately purges all queued attack frames.
 
-### Semantic event-log search
+</details>
 
-Every EventLog entry's reason is embedded (`embed`) when written. The search bar embeds your query and ranks entries by **cosine similarity** — so searching *"signal looked synthetic"* finds the C/N0 correlation alarm even though no entry contains those words. All matching happens on-device.
+---
 
-### Demo app UI
+## Demo App UI — Avionics Glass Cockpit
 
-The demo (`apps/pinpoint-demo`, Expo SDK 57 + expo-router, distributed as an EAS-built dev client) presents the pipeline as an **avionics glass cockpit**:
+Inspired by an aircraft **Primary Flight Display (PFD)** — dark panels, hairline dividers, zero rounded cards, and single-purpose status colors.
 
-- **StatusStrip** — full-width filled strip at the top: current state color, reason in mono type. Transitions crossfade and fire a haptic.
-- **Six TapeGauges** — vertical PFD-style scrolling tick scales, one per check (kinematic, heading, temporal, altitude, environmental, cn0) with IBM Plex Mono readouts and eased motion.
-- **EventLog** — flight-recorder-style scrolling log with a monospace fixed-width timestamp column.
-- **Persistent bottom bar** — mic button plus the semantic search bar, always reachable.
-- **Debug controls** — `SIMULATE SPOOF`, `RESET`, and `SHOW REASON` buttons that drive the same paths as the voice commands.
-
-### Permissions and graceful degradation
-
-Before any native dialog appears, a **permissions primer screen** explains, in plain language, why PinPoint wants location (it is the thing being monitored) and the microphone (voice commands only). Tapping **Continue** triggers the native dialogs **in sequence**, so each request arrives with context instead of a permission blitz on first launch.
-
-| Permission denied | Behavior |
+| Section / Component | Role |
 | --- | --- |
-| Location | Empty state with a plain explanation and a button that opens system settings via `Linking.openSettings()` — the app cannot function without a fix, and it says so honestly. |
-| Microphone | Only the mic button is disabled. Gauges, verdicts, event log, search, and debug controls keep working — voice is a convenience, never a dependency. |
+| **StatusStrip** | Full-width top banner crossfading state colors with haptic feedback on transitions |
+| **ModelStatus** | Real ExecuTorch fetcher download progress (`0–100%`), auto-hides once ready |
+| **TELEMETRY** | Live lat, lon, altitude, accuracy, speed, bearing, satellites, baro hPa |
+| **CHECKS (TapeGauges)** | Vertical scrolling PFD tick gauges with `IBM Plex Mono` (`tabular-nums`) readouts |
+| **NETWORK** | Real `AnchorNet` VPN status + IP-vs-GPS geo divergence |
+| **FLIGHT LOG (`EventLog`)** | Monospace timestamped state transitions + semantic cosine search |
+| **BottomBar** | Persistent mic button + semantic search input + harness controls |
 
-## Design system
-
-The demo's visual language is **avionics instrumentation**, not consumer app: dark panels, hairline dividers, hard edges, and disciplined color that only ever means one thing.
-
-### Tokens
-
-| Token | Value | Reserved for |
+| Design Token | Hex | Reserved For |
 | --- | --- | --- |
-| `panel-bg` | `#0C1116` | app background |
-| `panel-surface` | `#151B21` | instrument panels |
-| `chrome` | `#3A434D` | hairlines, inactive chrome |
-| `trusted` | `#00D9A3` | `TRUSTED` — and nothing else |
-| `caution` | `#FFB300` | `DEGRADED` and `RECOVERING` |
-| `denied` | `#FF3B30` | `DENIED` — and nothing else |
+| `panel-bg` | `#0C1116` | App background |
+| `panel-surface` | `#151B21` | Instrument panels |
+| `chrome` | `#3A434D` | Hairlines & inactive bezels |
+| `trusted` | `#00D9A3` | `TRUSTED` state only |
+| `caution` | `#FFB300` | `DEGRADED` & `RECOVERING` |
+| `denied` | `#FF3B30` | `DENIED` state only |
 
-### Typography, layout, motion
+---
 
-- **Type:** IBM Plex Mono for every reading (numerals that don't reflow the layout, cockpit-plausible look); Inter for labels and prose.
-- **Layout:** hard edges, hairline dividers, no rounded cards, no gradients — instrument bezels, not soft UI.
-- **Motion:** minimal and functional — eased gauge needle/tape motion and the StatusStrip crossfade. Nothing bounces, nothing decorates.
+## Evolution: PoC → Full Build
 
-### Avionics rationale
+<details>
+<summary><strong>Compare Original Python PoC vs. Full Android Build</strong></summary>
 
-The tape gauges are borrowed straight from the **primary flight display (PFD)**, where speed and altitude are shown as scrolling vertical tapes. The format survives because it maximizes **single-glance information density**: value, trend, and deviation-from-norm are readable in one fixation. Six gauges side by side give the same property for integrity: a pilot-style scan across kinematic → heading → temporal → altitude → environmental → C/N0 answers "is this fix healthy?" before the StatusStrip even needs to speak.
+| Aspect | PoC (`Anchor---PoC`) | Full Build (`anchor-sdk` + `anchor-demo`) |
+| --- | --- | --- |
+| **Language** | Python 3.10+ | TypeScript (strict) + Kotlin (Android) |
+| **Platform** | Desktop / offline simulation | Android API 24–35 (Expo SDK 57) |
+| **Checks** | 6 pure Python functions | 7 checks (+ `cn0Check` & `networkCheck`) |
+| **State Machine** | None | Weighted RAIM/FDE with critical pairs & debounce |
+| **On-Device AI** | None | Qwen3-0.6B + Whisper-base.en + all-mpnet-base-v2 |
+| **UI** | CLI / examples | Avionics glass cockpit with PFD tape gauges |
+| **Testing** | Pytest | Jest (`75` SDK tests + `21` Demo tests) |
 
-## Getting started
+</details>
+
+---
+
+## Getting Started
 
 ### Prerequisites
 
-- **Node v24** and npm (the monorepo uses npm workspaces)
-- An **Expo account** (free) — the dev client is built on EAS
-- A physical **Android device, API 24+** (Android 7.0+). Raw GNSS measurements require real radio hardware; emulators will not work.
+- **Node.js v24+** & **npm** (workspaces monorepo — do not use yarn/pnpm)
+- **Physical Android device (API 24+)** — raw GNSS measurements require real radio hardware
+- **Expo account** (for EAS cloud builds) or local Android SDK + JDK for Gradle builds
 
-### Install
+### 1. Install Dependencies
 
 ```bash
 git clone https://github.com/Kesicode/PinPoint.git
@@ -267,113 +195,87 @@ cd PinPoint
 npm install
 ```
 
-### Build the dev client (EAS)
+### 2. Build & Run
 
-The demo runs through a **development build** (`expo-dev-client`), since it bundles a custom native module:
+<details open>
+<summary><strong>Option A: EAS Cloud Build (Recommended — No Local SDK Needed)</strong></summary>
 
 ```bash
-cd apps/pinpoint-demo
+cd apps/anchor-demo
 npx eas login
 npx eas build --profile development --platform android
-```
-
-EAS builds in the cloud (no local Android SDK needed). When it finishes, install the APK on your device from the build page — the `development` profile is an internal-distribution APK.
-
-### Run
-
-```bash
+# Install the resulting APK on your Android device, then:
 npx expo start --dev-client
 ```
 
-Launch the installed PinPoint dev client; it connects to the Metro bundler.
+</details>
 
-### Test and typecheck
+<details>
+<summary><strong>Option B: Local Android Release APK (Gradle)</strong></summary>
 
 ```bash
-cd packages/pinpoint-sdk
-npx jest           # unit tests incl. clean-drive / spoofed-jump fixtures
-npx tsc --noEmit   # typecheck
+cd apps/anchor-demo/android
+./gradlew assembleRelease
+# Output: apps/anchor-demo/android/app/build/outputs/apk/release/app-release.apk
 ```
 
-## Project structure
+</details>
 
-```text
-PinPoint/
-├── package.json                  # npm workspaces root (packages/*, apps/*)
-├── changes.md                    # dated build log
-├── packages/
-│   └── pinpoint-sdk/               # Expo module — standalone, Android-only
-│       ├── package.json          # no-build TS package: main/types → src/index.ts
-│       ├── expo-module.config.json
-│       ├── src/
-│       │   ├── index.ts          # public barrel: createPinPointSDK, hooks, provider, types
-│       │   ├── PinPointSDK.types.ts
-│       │   ├── AnchorSdkModule.ts # typed proxy over the native module
-│       │   ├── checks/           # six pure physics checks, one file each
-│       │   ├── integrity/        # evaluateIntegrity: weighted RAIM/FDE state machine
-│       │   ├── solar/            # solarCompassHeading — NOAA solar position
-│       │   ├── hooks/            # useLocationStream · useImuStream ·
-│       │   │                     #   useBarometerStream · useGnssMeasurements (ring buffer)
-│       │   ├── ai/               # lazy ExecuTorch loaders: explain/transcribe/embed
-│       │   ├── provider.tsx      # PinPointProvider context
-│       │   └── __tests__/        # jest + fixtures: clean-drive.json, spoofed-jump.json
-│       └── android/
-│           └── src/main/java/…/PinPointGnss*.kt
-│                                 # registerGnssMeasurementsCallback (API 24+):
-│                                 #   per-satellite C/N0, constellation map, epoch timestamps
-└── apps/
-    └── pinpoint-demo/              # Expo SDK 57 + expo-router demo app
-        ├── app.json              # dev-client config, plugins, scheme
-        └── src/
-            ├── app/              # routes: _layout, cockpit, permissions primer
-            ├── components/       # StatusStrip · TapeGauge ×6 · EventLog · bottom bar
-            ├── constants/theme.ts # design tokens (panel colors, type roles)
-            ├── hooks/            # voice-command matching, semantic search
-            └── assets/           # fonts (IBM Plex Mono, Inter), images
+### 3. Test and Typecheck
+
+```bash
+# SDK unit tests (75 tests) + typecheck
+cd packages/anchor-sdk
+npx tsc --noEmit
+npx jest
+
+# Demo app tests (21 tests) + typecheck
+cd ../../apps/anchor-demo
+npx tsc --noEmit
+npx jest
 ```
 
-The SDK is a **no-build TypeScript package** — consumers (and Metro) consume `src/` directly, so there is no compile step to fall out of sync.
+---
 
-## PinPointSDK interface
+## Device & Android 15 Compatibility
+
+Tested and configured for **Android 15 (API 35)** devices (including **iQOO 15 / OriginOS**):
+- `edgeToEdgeLayoutEnabled: true` with `SafeAreaProvider` / `useSafeAreaInsets`
+- `FOREGROUND_SERVICE_LOCATION` & `ACCESS_NETWORK_STATE` declared for API 34–35+
+- `minSdkVersion 24` · `targetSdkVersion 35` · `compileSdkVersion 35`
+
+---
+
+## AnchorSDK Interface
+
+<details>
+<summary><strong>Expand TypeScript SDK Usage &amp; Exports</strong></summary>
 
 ```ts
-import { createPinPointSDK } from "pinpoint-sdk";
+import { createAnchorSDK } from 'anchor-sdk';
 
-const PinPoint = createPinPointSDK();
+const anchor = createAnchorSDK();
 
-// Safety path — pure, synchronous, deterministic.
-const verdict: Verdict = PinPoint.evaluate(sensorWindow, previousState);
+// Safety path — pure, synchronous, deterministic
+const verdict: Verdict = anchor.evaluate(sensorWindow);
 
-// Advisory path — async, lazy-loaded, fully on-device (ExecuTorch / XNNPACK).
-const explanation = await PinPoint.explain(verdict);   // "Fix denied: position jumped 1.2 km in one second."
-const transcript  = await PinPoint.transcribe(pcmF32); // Float32Array, 16 kHz mono → "simulate spoof"
-const vector      = await PinPoint.embed("signal looked synthetic"); // number[] for cosine search
+// Advisory path — async, lazy-loaded, fully on-device (ExecuTorch / XNNPACK)
+const explanation = await anchor.explain(verdict);
+const transcript  = await anchor.transcribe(pcmF32);
+const vector      = await anchor.embed('signal looked synthetic');
 ```
 
-### Method reference
+**Exports:**
+- **Factory & Provider:** `createAnchorSDK`, `AnchorProvider`
+- **Sensor Hooks:** `useLocationStream`, `useImuStream`, `useBarometerStream`, `useGnssMeasurements`
+- **Native Bridges:** `AnchorGnss`, `AnchorNet`
+- **Pure Evaluators:** `stepIntegrity`, `evaluateIntegrity`, `solarCompassHeading`, and all 7 check functions
+- **Types:** `IntegrityState`, `CheckId`, `CheckResult`, `Fix`, `ImuSample`, `BaroSample`, `SatelliteMeasurement`, `GnssMeasurementSample`, `NetworkSignal`, `SensorWindow`, `Verdict`, `AnchorSDK`
 
-| Method | Signature | Engine | Notes |
-| --- | --- | --- | --- |
-| `evaluate` | `(window: SensorWindow, prevState?: IntegrityState) => Verdict` | six pure checks + weighted RAIM/FDE state machine | synchronous, no I/O; same window + previous state → same verdict |
-| `explain` | `(verdict: Verdict) => Promise<string>` | Qwen3-1.7B 8da4w-quantized (ExecuTorch, XNNPACK) | 1–2 plain sentences; type-level guarantee it never touches state |
-| `transcribe` | `(audio: Float32Array) => Promise<string>` | whisper-base.en (ExecuTorch, XNNPACK) | 16 kHz mono PCM; powers the fixed voice-command set |
-| `embed` | `(text: string) => Promise<number[]>` | all-mpnet-base-v2 (ExecuTorch, XNNPACK) | 768-d vector; powers semantic event-log search |
+</details>
 
-All three AI calls lazy-load their model on first invocation; the safety path pays nothing for AI.
-
-### Exports
-
-- `createPinPointSDK(): PinPointSDK` — factory wiring native module, checks, state machine, and AI loaders
-- **Sensor hooks:** `useLocationStream` (expo-location @ 1 Hz) · `useImuStream` (magnetometer + gyroscope complementary heading) · `useBarometerStream` · `useGnssMeasurements` (per-satellite C/N0 via the Kotlin `PinPointGnss` module, ring buffer)
-- `PinPointProvider` — React context publishing the latest `Verdict`
-- **Types:** `IntegrityState`, `CheckId`, `CheckResult`, `Fix`, `ImuSample`, `BaroSample`, `SatelliteMeasurement`, `GnssMeasurementSample`, `SensorWindow`, `Verdict`
-
-## Roadmap
-
-- [x] MVP pipeline: sensors → six checks → RAIM/FDE state machine, XNNPACK CPU AI
-- [x] Avionics demo app: tapes, strip, event log, voice, semantic search
-- [ ] **NPU delegation (stretch):** Qualcomm QNN / Hexagon delegation for the AI stack. Requires building ExecuTorch **from source** with `EXECUTORCH_BUILD_QNN=ON` on a machine with the full Android NDK toolchain. Explicitly out of MVP scope — the shipped runtime is the XNNPACK CPU prebuilt AAR.
+---
 
 ## License
 
-Package manifests declare MIT (see `packages/*/LICENSE`, `apps/*/LICENSE`). A root-level `LICENSE` file: TBD.
+Package manifests declare **MIT** (`packages/anchor-sdk/LICENSE`, `apps/anchor-demo/LICENSE`).
