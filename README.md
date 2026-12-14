@@ -33,14 +33,18 @@ Aviation solved this decades ago with **RAIM/FDE** (*Receiver Autonomous Integri
 
 ## Architecture
 
+Anchor separates **safety** (pure, synchronous physics) from **advisory** (offline AI):
+
 ```mermaid
-flowchart TD
-    S["1 · SENSORS\nKotlin AnchorGnss (API 24+ C/N0) · Kotlin AnchorNet (VPN)\nLocation @ 1 Hz · Magnetometer + Gyro · Barometer"] --> V["2 · SENSOR VALIDATION\nRaw-stream plausibility · Dropout & rate handling"]
-    V --> F["3 · FUSION ESTIMATOR\nComplementary-filter heading · Per-epoch SensorWindow"]
-    F --> C["4 · SEVEN CONSISTENCY CHECKS (Pure & Weighted)\nkinematic · cn0 · network · heading · temporal · altitude · environmental"]
-    C --> M["5 · RAIM / FDE STATE MACHINE\nTRUSTED · DEGRADED · DENIED · RECOVERING\nCritical pairs + 3-eval recovery debounce"]
-    M --> UI["6 · GLASS COCKPIT & ON-DEVICE AI\nStatusStrip · TapeGauges · EventLog · Qwen3-0.6B · Whisper · MPNet"]
+flowchart LR
+    S["Sensors\nGPS · IMU · Baro · GNSS · VPN"] --> W["SensorWindow"]
+    W --> C["7 Physics & Net Checks"]
+    C --> M["RAIM/FDE State Machine"]
+    M --> V["Verdict\nTRUSTED · DEGRADED · DENIED · RECOVERING"]
+    V -. "read-only" .-> AI["On-Device AI\nQwen3 · Whisper · MPNet"]
 ```
+
+> **One-way boundary:** `Verdict` flows to the AI layer as read-only input (`explain(verdict)`). AI can describe a decision, never change it.
 
 ### Monorepo Layout
 
