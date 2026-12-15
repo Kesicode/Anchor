@@ -14,9 +14,6 @@
     },
     "android": {
       "package": "com.kesicode.anchor",
-      "minSdkVersion": 24,
-      "targetSdkVersion": 35,
-      "compileSdkVersion": 35,
       "edgeToEdgeLayoutEnabled": true,
       "adaptiveIcon": {
         "backgroundColor": "#0C1116",

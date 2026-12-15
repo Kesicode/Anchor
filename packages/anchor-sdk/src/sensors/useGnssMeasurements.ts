@@ -32,9 +32,17 @@ export function useGnssMeasurements(historyLength = 600): GnssMeasurementsStream
   const bufferRef = useRef(new RingBuffer<GnssMeasurementSample>(historyLength));
 
   useEffect(() => {
+    const gnssModule = AnchorGnss;
+    if (!gnssModule) {
+      setSupported(false);
+      setStatus('notSupported');
+      setError('E_UNSUPPORTED: Raw GNSS measurements are only available on Android 7.0+.');
+      return;
+    }
+
     let cancelled = false;
 
-    const measurementSubscription = AnchorGnss.addListener('onMeasurement', (event) => {
+    const measurementSubscription = gnssModule.addListener('onMeasurement', (event) => {
       if (cancelled) return;
       const sample: GnssMeasurementSample = {
         satellites: event.satellites.map((satellite) => ({
@@ -52,25 +60,25 @@ export function useGnssMeasurements(historyLength = 600): GnssMeasurementsStream
       setHistory(bufferRef.current.toArray());
     });
 
-    const errorSubscription = AnchorGnss.addListener('onError', (event) => {
+    const errorSubscription = gnssModule.addListener('onError', (event) => {
       if (cancelled) return;
       setError(`${event.code}: ${event.message}`);
     });
 
-    const statusSubscription = AnchorGnss.addListener('onStatus', (event) => {
+    const statusSubscription = gnssModule.addListener('onStatus', (event) => {
       if (cancelled) return;
       setStatus(event.status);
     });
 
     (async () => {
-      const isSupported = AnchorGnss.isSupported();
+      const isSupported = gnssModule.isSupported();
       if (cancelled) return;
       setSupported(isSupported);
       if (!isSupported) {
         setError('E_UNSUPPORTED: Raw GNSS measurements require Android 7.0 (API 24)+ with a LocationManager.');
         return;
       }
-      await AnchorGnss.start();
+      await gnssModule.start();
     })().catch((e: unknown) => {
       if (!cancelled) setError(e instanceof Error ? e.message : String(e));
     });
@@ -80,7 +88,7 @@ export function useGnssMeasurements(historyLength = 600): GnssMeasurementsStream
       measurementSubscription.remove();
       errorSubscription.remove();
       statusSubscription.remove();
-      AnchorGnss.stop().catch(() => {
+      gnssModule.stop().catch(() => {
         // stop() failing at teardown (module already torn down) is not actionable.
       });
     };

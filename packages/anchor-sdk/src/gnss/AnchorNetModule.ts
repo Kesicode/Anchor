@@ -1,4 +1,4 @@
-import { NativeModule, requireNativeModule } from 'expo';
+import { NativeModule, requireOptionalNativeModule } from 'expo';
 
 /**
  * JS contract for the AnchorNet native module (android/.../AnchorNetModule.kt).
@@ -14,6 +14,6 @@ declare class AnchorNetNativeModule extends NativeModule<Record<string, never>> 
 
 /**
  * Network-integrity signals. Android-only (see expo-module.config.json);
- * on other platforms requireNativeModule throws because the module is absent.
+ * returns null on platforms where the native module is absent (e.g. iOS, web).
  */
-export default requireNativeModule<AnchorNetNativeModule>('AnchorNet');
+export default requireOptionalNativeModule<AnchorNetNativeModule>('AnchorNet');

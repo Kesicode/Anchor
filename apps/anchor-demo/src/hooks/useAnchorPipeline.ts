@@ -287,7 +287,7 @@ export function useAnchorPipeline() {
   useEffect(() => {
     const poll = () => {
       try {
-        vpnActiveRef.current = AnchorNet.isVpnActive();
+        vpnActiveRef.current = AnchorNet ? AnchorNet.isVpnActive() : null;
       } catch {
         vpnActiveRef.current = null;
       }

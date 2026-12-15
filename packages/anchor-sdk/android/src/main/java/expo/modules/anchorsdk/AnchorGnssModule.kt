@@ -185,7 +185,15 @@ class AnchorGnssModule : Module() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 // Executor overload (API 31+): callbacks are delivered off the main thread.
-                locationManager.registerGnssMeasurementsCallback(deliveryExecutor, callback)
+                val registered = locationManager.registerGnssMeasurementsCallback(deliveryExecutor, callback)
+                if (!registered) {
+                    measurementCallback = null
+                    val message = "Device declined GNSS measurement callback registration."
+                    emitStatus("notSupported")
+                    emitError("E_REGISTRATION_FAILED", message)
+                    promise.reject("E_REGISTRATION_FAILED", message, null)
+                    return
+                }
                 emitStatus("ready")
                 promise.resolve(null)
             } else {
@@ -194,7 +202,16 @@ class AnchorGnssModule : Module() {
                 // Promise is resolved inside the posted runnable only after registration succeeds.
                 mainHandler.post {
                     try {
-                        locationManager.registerGnssMeasurementsCallback(callback)
+                        @Suppress("DEPRECATION")
+                        val registered = locationManager.registerGnssMeasurementsCallback(callback)
+                        if (!registered) {
+                            measurementCallback = null
+                            val message = "Device declined GNSS measurement callback registration."
+                            emitStatus("notSupported")
+                            emitError("E_REGISTRATION_FAILED", message)
+                            try { promise.reject("E_REGISTRATION_FAILED", message, null) } catch (_: Exception) {}
+                            return@post
+                        }
                         mainHandler.post {
                             emitStatus("ready")
                             try { promise.resolve(null) } catch (_: Exception) {}

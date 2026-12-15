@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-15 — fix: iOS optional native-module guards, iQOO GNSS registration check, local release APK
+
+### SDK & Demo App
+- `AnchorGnssModule.ts` & `AnchorNetModule.ts`: switched from `requireNativeModule` to `requireOptionalNativeModule` with null guards in `useGnssMeasurements.ts`, `useAnchorPipeline.ts`, and `useNetworkIntegrity.ts` so iOS cleanly abstains on raw GNSS C/N0 and `AnchorNet` VPN checks instead of crashing at import time
+- `AnchorGnssModule.kt`: check boolean return value of `LocationManager.registerGnssMeasurementsCallback` on API 24–30 and API 31+ so OEM-declined registrations report `E_REGISTRATION_FAILED` / `notSupported`
+- `apps/anchor-demo/app.json`: removed disallowed `android.minSdkVersion`, `targetSdkVersion`, and `compileSdkVersion` keys for Expo SDK 57 schema compliance
+- Built standalone release APK (`apps/anchor-demo/releases/Anchor.apk`, 184,523,057 bytes, `arm64-v8a` + embedded Hermes bundle)
+
 ## 2026-08-30 â€” feat: network consistency check (VPN = inconsistency), debounced recovery, qwen3-0.6b advisory, zero-mock hardening, emulator-verified end-to-end
 
 ### SDK (packages/anchor-sdk)

@@ -1,4 +1,4 @@
-import { NativeModule, requireNativeModule } from 'expo';
+import { NativeModule, requireOptionalNativeModule } from 'expo';
 
 /**
  * JS contract mirror of the payloads emitted by the AnchorGnss native module
@@ -50,6 +50,6 @@ declare class AnchorGnssNativeModule extends NativeModule<AnchorGnssModuleEvents
 
 /**
  * Raw GNSS C/N0 measurement stream. Android-only (see expo-module.config.json);
- * on other platforms requireNativeModule throws because the module is absent.
+ * returns null on platforms where the native module is absent (e.g. iOS, web).
  */
-export default requireNativeModule<AnchorGnssNativeModule>('AnchorGnss');
+export default requireOptionalNativeModule<AnchorGnssNativeModule>('AnchorGnss');

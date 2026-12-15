@@ -95,9 +95,11 @@ export function useNetworkIntelligence(fix: { latitude: number; longitude: numbe
   useEffect(() => {
     const readVpn = () => {
       try {
-        setVpnActive(AnchorNet.isVpnActive());
+        if (AnchorNet) {
+          setVpnActive(AnchorNet.isVpnActive());
+        }
       } catch {
-        // Native module unavailable off-Android â€” signal stays false.
+        // Native module unavailable off-Android — signal stays false.
       }
     };
     readVpn();
